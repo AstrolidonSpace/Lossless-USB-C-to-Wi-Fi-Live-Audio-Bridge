@@ -1,0 +1,21 @@
+idf_component_register(
+    SRCS
+        "main.c"
+        "lockfree_ringbuf.c"
+        "usb_descriptors.c"
+        "usb_uac_producer.c"
+        "wifi_udp_consumer.c"
+    INCLUDE_DIRS
+        "."
+        "include"
+    REQUIRES
+        driver
+        esp_event
+        esp_hw_support
+        esp_netif
+        esp_timer
+        esp_wifi
+        lwip
+        nvs_flash
+        tinyusb
+)

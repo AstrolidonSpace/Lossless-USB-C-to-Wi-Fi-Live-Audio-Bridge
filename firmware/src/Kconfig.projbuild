@@ -1,0 +1,50 @@
+menu "Lossless USB-C to Wi-Fi Audio Bridge"
+
+    config AUDIO_BRIDGE_WIFI_SSID
+        string "Wi-Fi SSID"
+        default "YOUR_WIFI_SSID"
+        help
+            2.4 GHz Wi-Fi network SSID to connect the ESP32-S3 audio bridge.
+
+    config AUDIO_BRIDGE_WIFI_PASS
+        string "Wi-Fi Password"
+        default "YOUR_WIFI_PASSWORD"
+        help
+            WPA2/WPA3 password for the 2.4 GHz Wi-Fi network.
+
+    config AUDIO_BRIDGE_TARGET_IP
+        string "PC Receiver IPv4 Address"
+        default "192.168.1.100"
+        help
+            IPv4 address of the PC running the UDP audio receiver service.
+
+    config AUDIO_BRIDGE_TARGET_PORT
+        int "PC Receiver UDP Port"
+        default 5005
+        range 1024 65535
+        help
+            Destination UDP port on the PC receiver (default 5005).
+
+    config AUDIO_BRIDGE_UDP_CHUNK_BYTES
+        int "Target PCM Payload Bytes per UDP Datagram"
+        default 1024
+        range 192 1440
+        help
+            Target PCM bytes accumulated before sending a UDP datagram.
+            Default 1024 bytes (~5.8 ms at 16-bit / 44.1 kHz stereo).
+
+    config AUDIO_BRIDGE_RINGBUF_SIZE
+        int "Internal SRAM Lock-Free Ring Buffer Size (power of 2)"
+        default 16384
+        range 4096 65536
+        help
+            Must be a power of 2. Holds PCM audio in internal SRAM between Core 0 (USB) and Core 1 (Wi-Fi).
+
+    config AUDIO_BRIDGE_STATUS_LED_GPIO
+        int "Status LED GPIO (-1 to disable)"
+        default 48
+        range -1 48
+        help
+            Optional status LED GPIO (48 on ESP32-S3-DevKitC-1, 21 on XIAO ESP32-S3, -1 to disable).
+
+endmenu
