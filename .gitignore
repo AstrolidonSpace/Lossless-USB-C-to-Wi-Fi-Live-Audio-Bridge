@@ -10,8 +10,10 @@ venv/
 firmware/.pio/
 firmware/build/
 firmware/managed_components/
+firmware/dependencies.lock
 firmware/sdkconfig
-firmware/sdkconfig.old
+firmware/sdkconfig.*
+!firmware/sdkconfig.defaults
 
 # C++ / CMake
 receiver/cpp/build/
@@ -19,3 +21,7 @@ build/
 
 # Test / Capture Artifacts
 *.wav
+
+# Local IDE / Language Server configs (machine-specific paths)
+.vscode/
+.clangd

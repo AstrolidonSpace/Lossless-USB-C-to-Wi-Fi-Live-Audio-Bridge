@@ -46,30 +46,70 @@ class SoundDeviceOutput(AudioOutputBase):
         self.channels = channels
         self.blocksize = blocksize
         self.device = device
+        self._device_rate = sample_rate_hz
+        self._src_phase = 0.0
+        self._hist = np.zeros((0, channels), dtype=np.float32)
         self._stream = None
 
     def _audio_cb(self, outdata: np.ndarray, frames: int, time_info, status) -> None:  # noqa: ANN001
         del time_info, status
-        pcm = self._pull_callback(frames)
-        if pcm.shape != (frames, self.channels):
-            outdata.fill(0.0)
-            copy_n = min(frames, pcm.shape[0])
-            outdata[:copy_n, :] = pcm[:copy_n, : self.channels]
-        else:
-            outdata[:] = pcm
+        if self._device_rate == self.sample_rate_hz:
+            pcm = self._pull_callback(frames)
+            if pcm.shape != (frames, self.channels):
+                outdata.fill(0.0)
+                copy_n = min(frames, pcm.shape[0])
+                outdata[:copy_n, :] = pcm[:copy_n, : self.channels]
+            else:
+                outdata[:] = pcm
+            return
+
+        # Device mixer rate differs from incoming stream rate (e.g., 44100 -> 48000 WASAPI)
+        step = self.sample_rate_hz / float(self._device_rate)
+        positions = self._src_phase + np.arange(frames, dtype=np.float64) * step
+        next_phase = self._src_phase + frames * step
+        int_consume = int(np.floor(next_phase))
+        needed_len = max(int_consume, int(np.floor(positions[-1])) + 2) if frames > 0 else 0
+
+        if self._hist.shape[0] < needed_len:
+            fresh = self._pull_callback(needed_len - self._hist.shape[0])
+            self._hist = fresh if self._hist.shape[0] == 0 else np.vstack([self._hist, fresh])
+
+        idx0 = np.floor(positions).astype(np.int64)
+        idx1 = idx0 + 1
+        frac = (positions - idx0).astype(np.float32)[:, None]
+        outdata[:] = self._hist[idx0] + frac * (self._hist[idx1] - self._hist[idx0])
+
+        self._hist = self._hist[int_consume:]
+        self._src_phase = next_phase - int_consume
 
     def start(self) -> None:
         if self._stream is not None:
             return
-        self._stream = self._sd.OutputStream(
-            samplerate=self.sample_rate_hz,
-            channels=self.channels,
-            dtype="float32",
-            blocksize=self.blocksize,
-            latency="low",
-            device=self.device,
-            callback=self._audio_cb,
-        )
+        self._src_phase = 0.0
+        self._hist = np.zeros((0, self.channels), dtype=np.float32)
+        try:
+            self._device_rate = self.sample_rate_hz
+            self._stream = self._sd.OutputStream(
+                samplerate=self._device_rate,
+                channels=self.channels,
+                dtype="float32",
+                blocksize=self.blocksize,
+                latency="low",
+                device=self.device,
+                callback=self._audio_cb,
+            )
+        except self._sd.PortAudioError:
+            info = self._sd.query_devices(self.device, "output")
+            self._device_rate = int(round(info["default_samplerate"]))
+            self._stream = self._sd.OutputStream(
+                samplerate=self._device_rate,
+                channels=self.channels,
+                dtype="float32",
+                blocksize=self.blocksize,
+                latency="low",
+                device=self.device,
+                callback=self._audio_cb,
+            )
         self._stream.start()
 
     def stop(self) -> None:
@@ -80,6 +120,10 @@ class SoundDeviceOutput(AudioOutputBase):
 
     def reconfigure(self, sample_rate_hz: int, channels: int) -> None:
         if sample_rate_hz == self.sample_rate_hz and channels == self.channels:
+            return
+        if self._stream is not None and channels == self.channels and self._device_rate == sample_rate_hz:
+            self.sample_rate_hz = sample_rate_hz
+            self._src_phase = 0.0
             return
         was_running = self._stream is not None
         self.stop()

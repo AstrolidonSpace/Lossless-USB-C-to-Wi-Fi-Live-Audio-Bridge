@@ -24,7 +24,7 @@ static volatile int16_t  s_volume_db_256  = 0; /* 0.0 dB */
 static volatile uint32_t s_rx_packets     = 0;
 static volatile uint32_t s_rx_bytes       = 0;
 static volatile uint32_t s_fb_updates     = 0;
-static volatile uint32_t s_last_fb_16_16  = (44100U << 16);
+static volatile uint32_t s_last_fb_16_16  = (uint32_t)((44100ULL << 16) / 1000ULL);
 
 /* Temporary per-1ms RX scratch buffer in internal DRAM (max 294 B) */
 static uint8_t s_rx_scratch[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
@@ -47,16 +47,11 @@ static void update_usb_async_feedback(void)
     uint32_t fill_pm = lockfree_ringbuf_fill_permille(s_ringbuf);
 
     /*
-     * Target ring buffer occupancy = 50% (500 permille).
-     * Proportional feedback offset bounded to +/- 500 ppm (+/- 0.05%)
-     * so smartphone OS mixer smoothly tracks ESP32-S3 -> Wi-Fi drain rate
-     * without audible pitch wobble.
-     *
-     * If fill > 500 permille -> buffer filling up -> request slightly slower rate.
-     * If fill < 500 permille -> buffer draining   -> request slightly faster rate.
+     * TinyUSB tud_audio_n_fb_set() expects samples-per-USB-frame in 16.16 format
+     * (e.g., 44100 Hz / 1000 ms = 44.1 samples/frame -> 44.1 * 65536).
+     * Target ring buffer occupancy = 50% (500 permille), +/- 500 ppm bounded slew.
      */
     int32_t error_pm = (int32_t)fill_pm - 500; /* [-500, +500] */
-    /* +/- 500 permille maps to +/- 500 ppm */
     int64_t ppm_adj = -(int64_t)error_pm;
     if (ppm_adj > 500) {
         ppm_adj = 500;
@@ -64,7 +59,7 @@ static void update_usb_async_feedback(void)
         ppm_adj = -500;
     }
 
-    int64_t base_16_16 = ((int64_t)base_hz) << 16;
+    int64_t base_16_16 = (((int64_t)base_hz) << 16) / 1000LL;
     int64_t delta_16_16 = (base_16_16 * ppm_adj) / 1000000LL;
     uint32_t fb_16_16 = (uint32_t)(base_16_16 + delta_16_16);
 
@@ -93,6 +88,8 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *p_reques
             if (s_ringbuf) {
                 lockfree_ringbuf_reset(s_ringbuf);
             }
+            /* Clear stale ISO drop/incomplete flags when stream starts */
+            *(volatile uint32_t *)0x60080014UL = (1UL << 14) | (1UL << 21);
             update_usb_async_feedback();
             ESP_LOGI(TAG, "USB Audio Streaming started: 16-bit / %lu Hz Stereo",
                      (unsigned long)s_sample_rate_hz);
@@ -102,6 +99,8 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *p_reques
             if (s_ringbuf) {
                 lockfree_ringbuf_reset(s_ringbuf);
             }
+            /* Clear stale ISO drop/incomplete flags when stream starts */
+            *(volatile uint32_t *)0x60080014UL = (1UL << 14) | (1UL << 21);
             update_usb_async_feedback();
             ESP_LOGI(TAG, "USB Audio Streaming started: 24-bit / %lu Hz Stereo",
                      (unsigned long)s_sample_rate_hz);
@@ -117,11 +116,17 @@ bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, tusb_control_request_t const 
     (void)rhport;
     (void)p_request;
     s_streaming = false;
+    /*
+     * Workaround for TinyUSB 0.15 dcd_dwc2.c: dcd_edpt_close() does not clear
+     * DOEPCTL/DIEPCTL and dcd_edpt_open() uses '|=', ORing Alt 1 (196B) and
+     * Alt 2 (294B) MPSIZ bits into 486B and causing hardware ISOODRP drops.
+     */
+    *(volatile uint32_t *)0x60080B20UL = 0; /* DOEPCTL1 (already closed by audio_device.c before this cb) */
     return true;
 }
 
-bool tud_audio_rx_done_pre_read_cb(uint8_t rhport, uint16_t n_bytes_received,
-                                   uint8_t func_id, uint8_t ep_out, uint8_t cur_alt_setting)
+bool tud_audio_rx_done_post_read_cb(uint8_t rhport, uint16_t n_bytes_received,
+                                    uint8_t func_id, uint8_t ep_out, uint8_t cur_alt_setting)
 {
     (void)rhport;
     (void)func_id;
@@ -161,16 +166,11 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *p
                 audio_control_cur_4_t cur = {.bCur = (int32_t)s_sample_rate_hz};
                 return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &cur, sizeof(cur));
             } else if (request->bRequest == AUDIO_CS_REQ_RANGE) {
-                struct __attribute__((packed)) {
-                    uint16_t wNumSubRanges;
-                    audio_control_range_4_n_t(2) range;
-                } const range_resp = {
+                audio_control_range_4_n_t(2) const range_resp = {
                     .wNumSubRanges = 2,
-                    .range = {
-                        .subrange = {
-                            {.bMin = (int32_t)s_supported_rates[0], .bMax = (int32_t)s_supported_rates[0], .bRes = 0},
-                            {.bMin = (int32_t)s_supported_rates[1], .bMax = (int32_t)s_supported_rates[1], .bRes = 0},
-                        }
+                    .subrange = {
+                        {.bMin = (int32_t)s_supported_rates[0], .bMax = (int32_t)s_supported_rates[0], .bRes = 0},
+                        {.bMin = (int32_t)s_supported_rates[1], .bMax = (int32_t)s_supported_rates[1], .bRes = 0},
                     }
                 };
                 return tud_audio_buffer_and_schedule_control_xfer(

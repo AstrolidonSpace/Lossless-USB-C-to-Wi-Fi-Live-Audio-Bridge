@@ -96,6 +96,7 @@ class AudioBridgeReceiver:
         self._ingest_thread: Optional[threading.Thread] = None
         self._paced_thread: Optional[threading.Thread] = None
         self._bytes_received = 0
+        self._meta_packets = 0
         self._invalid_packets = 0
         self._last_timestamp_us = 0
         self._captured_blocks: list[np.ndarray] = []
@@ -176,6 +177,7 @@ class AudioBridgeReceiver:
                 continue
 
             if isinstance(pkt, MetaPacket):
+                self._meta_packets += 1
                 if self.auto_format:
                     self._apply_format(pkt.sample_rate_hz, pkt.bit_depth, pkt.channels)
                 continue
@@ -276,8 +278,8 @@ def main() -> None:
             occ = receiver.jitter_buffer.occupancy_ms()
             print(
                 f"[RX] fmt={receiver.bit_depth}b/{receiver.sample_rate_hz}Hz "
-                f"pkts={st.packets_received} reord={st.packets_reordered} "
-                f"plc={st.packets_concealed} underrun={st.underruns} | "
+                f"pkts={st.packets_received} meta={receiver._meta_packets} bytes={receiver._bytes_received} "
+                f"reord={st.packets_reordered} plc={st.packets_concealed} underrun={st.underruns} | "
                 f"buf={occ:.1f}ms (ema={tel.ema_depth_ms:.1f}ms) | "
                 f"drift={tel.drift_ppm:+.1f}ppm"
             )

@@ -40,13 +40,16 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_event_sta_disconnected_t *disc = (wifi_event_sta_disconnected_t *)event_data;
         s_wifi_connected = false;
         xEventGroupClearBits(s_wifi_events, WIFI_CONNECTED_BIT);
-        ESP_LOGW(TAG, "Wi-Fi disconnected, reconnecting...");
+        ESP_LOGW(TAG, "Wi-Fi disconnected (reason=%d, rssi=%d), reconnecting...",
+                 disc ? (int)disc->reason : -1, disc ? (int)disc->rssi : 0);
         esp_wifi_connect();
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
         ESP_LOGI(TAG, "Wi-Fi got IP: " IPSTR, IP2STR(&event->ip_info.ip));
+        esp_wifi_set_ps(WIFI_PS_NONE);
         s_wifi_connected = true;
         xEventGroupSetBits(s_wifi_events, WIFI_CONNECTED_BIT);
     }
@@ -75,7 +78,11 @@ static esp_err_t init_wifi_sta_low_latency(void)
         .sta = {
             .ssid = CONFIG_AUDIO_BRIDGE_WIFI_SSID,
             .password = CONFIG_AUDIO_BRIDGE_WIFI_PASS,
-            .threshold.authmode = WIFI_AUTH_WPA2_PSK,
+            .threshold.authmode = WIFI_AUTH_WPA_WPA2_PSK,
+            .pmf_cfg = {
+                .capable = true,
+                .required = false,
+            },
             .sae_pwe_h2e = WPA3_SAE_PWE_BOTH,
         },
     };
@@ -85,11 +92,12 @@ static esp_err_t init_wifi_sta_low_latency(void)
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
+    ESP_ERROR_CHECK(esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20));
     ESP_ERROR_CHECK(esp_wifi_start());
 
     /* CRITICAL SPEC REQUIREMENT: Disable Wi-Fi modem sleep to prevent 100-300 ms spikes */
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
-    ESP_LOGI(TAG, "Wi-Fi initialized with WIFI_PS_NONE (modem sleep disabled)");
+    ESP_LOGI(TAG, "Wi-Fi initialized (SSID=%s, HT20, WIFI_PS_NONE)", CONFIG_AUDIO_BRIDGE_WIFI_SSID);
 
     return ESP_OK;
 }

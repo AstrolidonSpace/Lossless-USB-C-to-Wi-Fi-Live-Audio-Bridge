@@ -1,16 +1,20 @@
-# Target Chip
+# Target Chip & Flash Size
 CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
 
 # Dual-Core FreeRTOS (Core 0 = USB UAC Producer, Core 1 = Wi-Fi UDP Consumer)
 CONFIG_FREERTOS_UNICORE=n
 CONFIG_FREERTOS_HZ=1000
 
-# PSRAM (>= 2 MB required by architecture specification)
+# PSRAM (>= 2 MB; DevKitC-1 N8R8/N16R8 & XIAO ESP32-S3 use Octal/OPI PSRAM)
+# IGNORE_NOTFOUND=y allows boards without PSRAM (e.g. N8) to boot cleanly using internal SRAM
 CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 
 # Serial Logging strictly on UART0 (GPIO 43 TX / GPIO 44 RX)
 # Keep GPIO 19/20 free for native USB OTG Audio!

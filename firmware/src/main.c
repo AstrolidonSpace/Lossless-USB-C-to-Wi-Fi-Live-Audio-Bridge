@@ -88,10 +88,12 @@ void app_main(void)
 
         ESP_LOGI(
             TAG,
-            "UAC[%s %u-bit/%luHz] RB=%lu%% (ovf=%lu) | WiFi[%s %ddBm] UDP tx=%lu err=%lu",
+            "UAC[%s %u-bit/%luHz rx=%lu fb=%lu] RB=%lu%% (ovf=%lu) | WiFi[%s %ddBm] UDP tx=%lu err=%lu",
             uac.streaming_active ? "STREAM" : "IDLE",
             uac.bit_depth,
             (unsigned long)uac.sample_rate_hz,
+            (unsigned long)uac.rx_packets,
+            (unsigned long)uac.fb_updates,
             (unsigned long)(lockfree_ringbuf_fill_permille(&s_audio_ringbuf) / 10U),
             (unsigned long)s_audio_ringbuf.overrun_count,
             wifi.wifi_connected ? "UP" : "DOWN",
