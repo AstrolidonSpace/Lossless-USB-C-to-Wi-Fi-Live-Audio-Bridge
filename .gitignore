@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# PlatformIO / ESP-IDF
+.pio/
+firmware/.pio/
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+
+# C++ / CMake
+receiver/cpp/build/
+build/
+
+# Test / Capture Artifacts
+*.wav
