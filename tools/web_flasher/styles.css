@@ -183,7 +183,8 @@ h1 {
 }
 
 select,
-input[type="text"] {
+input[type="text"],
+input[type="password"] {
   background: var(--bg-elev);
   color: var(--text);
   border: 1px solid var(--border);
@@ -191,11 +192,34 @@ input[type="text"] {
   padding: 8px 10px;
   font-size: 13px;
   outline: none;
+  width: 100%;
 }
 
 select:focus,
-input[type="text"]:focus {
+input[type="text"]:focus,
+input[type="password"]:focus {
   border-color: var(--primary);
+}
+
+.wifi-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.password-wrap {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.password-wrap input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 960px) {
+  .wifi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .checkbox-row {

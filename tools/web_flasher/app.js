@@ -32,6 +32,13 @@ const ui = {
   monitorStopBtn: document.getElementById("monitorStopBtn"),
   clearLogBtn: document.getElementById("clearLogBtn"),
   consoleLog: document.getElementById("consoleLog"),
+  wifiSsid: document.getElementById("wifiSsid"),
+  wifiPass: document.getElementById("wifiPass"),
+  targetIp: document.getElementById("targetIp"),
+  targetPort: document.getElementById("targetPort"),
+  togglePassBtn: document.getElementById("togglePassBtn"),
+  sendWifiBtn: document.getElementById("sendWifiBtn"),
+  readWifiBtn: document.getElementById("readWifiBtn"),
 };
 
 let slots = DEFAULT_SLOTS.map((s) => ({ ...s }));
@@ -420,7 +427,29 @@ function init() {
     ui.browserWarning.hidden = false;
     ui.connectBtn.disabled = true;
     ui.monitorStartBtn.disabled = true;
+    ui.sendWifiBtn.disabled = true;
+    ui.readWifiBtn.disabled = true;
   }
+
+  // Restore last non-secret Wi-Fi config fields
+  try {
+    const savedSsid = localStorage.getItem("bridge_wifi_ssid");
+    const savedIp = localStorage.getItem("bridge_target_ip");
+    const savedPort = localStorage.getItem("bridge_target_port");
+    if (savedSsid) ui.wifiSsid.value = savedSsid;
+    if (savedIp) ui.targetIp.value = savedIp;
+    if (savedPort) ui.targetPort.value = savedPort;
+  } catch {
+    // ignore storage errors
+  }
+
+  ui.togglePassBtn.addEventListener("click", () => {
+    const showing = ui.wifiPass.type === "text";
+    ui.wifiPass.type = showing ? "password" : "text";
+    ui.togglePassBtn.textContent = showing ? "Show" : "Hide";
+  });
+  ui.sendWifiBtn.addEventListener("click", () => sendWifiConfig(false));
+  ui.readWifiBtn.addEventListener("click", () => sendWifiConfig(true));
 
   ui.connectBtn.addEventListener("click", connect);
   ui.disconnectBtn.addEventListener("click", safeDisconnect);
@@ -449,6 +478,104 @@ function init() {
   updateButtons();
   logLine("ESP32-S3 Audio Bridge Web Flasher ready.");
   loadLocalFirmware();
+}
+
+async function sendSerialLines(lines) {
+  let openedTempPort = null;
+  let targetPort = monitorPort;
+
+  if (!targetPort) {
+    if (esploader) {
+      logLine("[INFO] Disconnecting flasher bootloader mode first so we can send UART settings...");
+      await safeDisconnect();
+    }
+    openedTempPort = await navigator.serial.requestPort();
+    await openedTempPort.open({ baudRate: 115200 });
+    targetPort = openedTempPort;
+  }
+
+  const encoder = new TextEncoder();
+  const writer = targetPort.writable.getWriter();
+  try {
+    for (const line of lines) {
+      await writer.write(encoder.encode(`${line}\n`));
+      await new Promise((r) => setTimeout(r, 80));
+    }
+  } finally {
+    writer.releaseLock();
+  }
+
+  if (openedTempPort) {
+    // Read brief response from ESP32-S3 before closing
+    try {
+      const reader = openedTempPort.readable.getReader();
+      const decoder = new TextDecoder();
+      const deadline = Date.now() + 900;
+      while (Date.now() < deadline) {
+        const res = await Promise.race([
+          reader.read(),
+          new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), 250)),
+        ]);
+        if (res.timeout || res.done) break;
+        if (res.value) log(decoder.decode(res.value));
+      }
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    } catch {
+      // ignore read timeout
+    }
+    await openedTempPort.close().catch(() => {});
+  }
+}
+
+async function sendWifiConfig(readOnly) {
+  if (!("serial" in navigator)) return;
+
+  try {
+    if (readOnly) {
+      logLine("[WIFI] Requesting current settings from ESP32-S3...");
+      await sendSerialLines(["GET_WIFI"]);
+      return;
+    }
+
+    const ssid = ui.wifiSsid.value.trim();
+    const pass = ui.wifiPass.value;
+    const ip = ui.targetIp.value.trim();
+    const portNum = parseInt(ui.targetPort.value.trim(), 10);
+
+    if (!ssid) {
+      logLine("[WARN] Please enter a Wi-Fi SSID.");
+      return;
+    }
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+      logLine("[WARN] Please enter a valid IPv4 address (e.g. 192.168.1.50).");
+      return;
+    }
+    if (!Number.isFinite(portNum) || portNum < 1024 || portNum > 65535) {
+      logLine("[WARN] UDP Port must be between 1024 and 65535.");
+      return;
+    }
+
+    try {
+      localStorage.setItem("bridge_wifi_ssid", ssid);
+      localStorage.setItem("bridge_target_ip", ip);
+      localStorage.setItem("bridge_target_port", String(portNum));
+    } catch {
+      // ignore storage errors
+    }
+
+    logLine(`[WIFI] Sending settings (SSID=${ssid}, TARGET=${ip}:${portNum})...`);
+    await sendSerialLines([
+      `WIFI_SSID:${ssid}`,
+      `WIFI_PASS:${pass}`,
+      `TARGET_IP:${ip}`,
+      `TARGET_PORT:${portNum}`,
+      "SAVE_WIFI",
+    ]);
+    logLine("[OK] Settings sent! ESP32-S3 will save to NVS and reboot.");
+  } catch (err) {
+    logLine(`[WIFI ERROR] ${err?.message || err}`);
+  }
 }
 
 init();

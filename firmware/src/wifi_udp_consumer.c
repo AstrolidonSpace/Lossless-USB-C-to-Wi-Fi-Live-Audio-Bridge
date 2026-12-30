@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -11,14 +12,64 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "driver/uart.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
+#include "nvs.h"
 
 static const char *TAG = "wifi_udp_core1";
 
 #define WIFI_CONNECTED_BIT BIT0
+#define BRIDGE_NVS_NS      "bridge_cfg"
+
+static char     s_cfg_ssid[33]     = CONFIG_AUDIO_BRIDGE_WIFI_SSID;
+static char     s_cfg_pass[65]     = CONFIG_AUDIO_BRIDGE_WIFI_PASS;
+static char     s_cfg_target_ip[16] = CONFIG_AUDIO_BRIDGE_TARGET_IP;
+static uint16_t s_cfg_target_port  = (uint16_t)CONFIG_AUDIO_BRIDGE_TARGET_PORT;
+
+static void load_config_from_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(BRIDGE_NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    size_t len = sizeof(s_cfg_ssid);
+    if (nvs_get_str(h, "ssid", s_cfg_ssid, &len) != ESP_OK) {
+        strncpy(s_cfg_ssid, CONFIG_AUDIO_BRIDGE_WIFI_SSID, sizeof(s_cfg_ssid) - 1);
+    }
+    len = sizeof(s_cfg_pass);
+    if (nvs_get_str(h, "pass", s_cfg_pass, &len) != ESP_OK) {
+        strncpy(s_cfg_pass, CONFIG_AUDIO_BRIDGE_WIFI_PASS, sizeof(s_cfg_pass) - 1);
+    }
+    len = sizeof(s_cfg_target_ip);
+    if (nvs_get_str(h, "target_ip", s_cfg_target_ip, &len) != ESP_OK) {
+        strncpy(s_cfg_target_ip, CONFIG_AUDIO_BRIDGE_TARGET_IP, sizeof(s_cfg_target_ip) - 1);
+    }
+    uint16_t port = 0;
+    if (nvs_get_u16(h, "target_port", &port) == ESP_OK && port >= 1024) {
+        s_cfg_target_port = port;
+    }
+    nvs_close(h);
+}
+
+static esp_err_t save_config_to_nvs(void)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(BRIDGE_NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_str(h, "ssid", s_cfg_ssid);
+    if (err == ESP_OK) err = nvs_set_str(h, "pass", s_cfg_pass);
+    if (err == ESP_OK) err = nvs_set_str(h, "target_ip", s_cfg_target_ip);
+    if (err == ESP_OK) err = nvs_set_u16(h, "target_port", s_cfg_target_port);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}
 
 static EventGroupHandle_t  s_wifi_events = NULL;
 static lockfree_ringbuf_t *s_ringbuf     = NULL;
@@ -76,8 +127,6 @@ static esp_err_t init_wifi_sta_low_latency(void)
 
     wifi_config_t wifi_config = {
         .sta = {
-            .ssid = CONFIG_AUDIO_BRIDGE_WIFI_SSID,
-            .password = CONFIG_AUDIO_BRIDGE_WIFI_PASS,
             .threshold.authmode = WIFI_AUTH_WPA_WPA2_PSK,
             .pmf_cfg = {
                 .capable = true,
@@ -86,7 +135,9 @@ static esp_err_t init_wifi_sta_low_latency(void)
             .sae_pwe_h2e = WPA3_SAE_PWE_BOTH,
         },
     };
-    if (strlen(CONFIG_AUDIO_BRIDGE_WIFI_PASS) == 0) {
+    strncpy((char *)wifi_config.sta.ssid, s_cfg_ssid, sizeof(wifi_config.sta.ssid) - 1);
+    strncpy((char *)wifi_config.sta.password, s_cfg_pass, sizeof(wifi_config.sta.password) - 1);
+    if (strlen(s_cfg_pass) == 0) {
         wifi_config.sta.threshold.authmode = WIFI_AUTH_OPEN;
     }
 
@@ -97,7 +148,7 @@ static esp_err_t init_wifi_sta_low_latency(void)
 
     /* CRITICAL SPEC REQUIREMENT: Disable Wi-Fi modem sleep to prevent 100-300 ms spikes */
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
-    ESP_LOGI(TAG, "Wi-Fi initialized (SSID=%s, HT20, WIFI_PS_NONE)", CONFIG_AUDIO_BRIDGE_WIFI_SSID);
+    ESP_LOGI(TAG, "Wi-Fi initialized (SSID=%s, HT20, WIFI_PS_NONE)", s_cfg_ssid);
 
     return ESP_OK;
 }
@@ -156,11 +207,11 @@ static void wifi_udp_core1_task(void *arg)
     struct sockaddr_in dest_addr;
     memset(&dest_addr, 0, sizeof(dest_addr));
     dest_addr.sin_family = AF_INET;
-    dest_addr.sin_port   = htons((uint16_t)CONFIG_AUDIO_BRIDGE_TARGET_PORT);
-    inet_pton(AF_INET, CONFIG_AUDIO_BRIDGE_TARGET_IP, &dest_addr.sin_addr);
+    dest_addr.sin_port   = htons(s_cfg_target_port);
+    inet_pton(AF_INET, s_cfg_target_ip, &dest_addr.sin_addr);
 
-    ESP_LOGI(TAG, "Streaming target: %s:%d",
-             CONFIG_AUDIO_BRIDGE_TARGET_IP, CONFIG_AUDIO_BRIDGE_TARGET_PORT);
+    ESP_LOGI(TAG, "Streaming target: %s:%u",
+             s_cfg_target_ip, (unsigned)s_cfg_target_port);
 
     uint32_t last_meta_ms = 0;
     uint32_t last_rssi_ms = 0;
@@ -246,6 +297,66 @@ static void wifi_udp_core1_task(void *arg)
     }
 }
 
+static void uart_cfg_task(void *arg)
+{
+    (void)arg;
+    const uart_port_t uart_num = UART_NUM_0;
+    (void)uart_driver_install(uart_num, 512, 0, 0, NULL, 0);
+
+    char line[160];
+    size_t pos = 0;
+
+    while (1) {
+        uint8_t ch = 0;
+        int n = uart_read_bytes(uart_num, &ch, 1, pdMS_TO_TICKS(100));
+        if (n <= 0) {
+            continue;
+        }
+        if (ch == '\r') {
+            continue;
+        }
+        if (ch != '\n') {
+            if (pos < sizeof(line) - 1) {
+                line[pos++] = (char)ch;
+            }
+            continue;
+        }
+        line[pos] = '\0';
+        pos = 0;
+
+        if (strncmp(line, "WIFI_SSID:", 10) == 0) {
+            strncpy(s_cfg_ssid, line + 10, sizeof(s_cfg_ssid) - 1);
+            s_cfg_ssid[sizeof(s_cfg_ssid) - 1] = '\0';
+            ESP_LOGI(TAG, "CFG staged SSID=%s", s_cfg_ssid);
+        } else if (strncmp(line, "WIFI_PASS:", 10) == 0) {
+            strncpy(s_cfg_pass, line + 10, sizeof(s_cfg_pass) - 1);
+            s_cfg_pass[sizeof(s_cfg_pass) - 1] = '\0';
+            ESP_LOGI(TAG, "CFG staged PASS (len=%u)", (unsigned)strlen(s_cfg_pass));
+        } else if (strncmp(line, "TARGET_IP:", 10) == 0) {
+            strncpy(s_cfg_target_ip, line + 10, sizeof(s_cfg_target_ip) - 1);
+            s_cfg_target_ip[sizeof(s_cfg_target_ip) - 1] = '\0';
+            ESP_LOGI(TAG, "CFG staged TARGET_IP=%s", s_cfg_target_ip);
+        } else if (strncmp(line, "TARGET_PORT:", 12) == 0) {
+            int p = atoi(line + 12);
+            if (p >= 1024 && p <= 65535) {
+                s_cfg_target_port = (uint16_t)p;
+                ESP_LOGI(TAG, "CFG staged TARGET_PORT=%u", (unsigned)s_cfg_target_port);
+            }
+        } else if (strcmp(line, "SAVE_WIFI") == 0) {
+            if (save_config_to_nvs() == ESP_OK) {
+                ESP_LOGI(TAG, "CFG_SAVED_RESTARTING");
+                vTaskDelay(pdMS_TO_TICKS(250));
+                esp_restart();
+            } else {
+                ESP_LOGE(TAG, "CFG_SAVE_FAILED");
+            }
+        } else if (strcmp(line, "GET_WIFI") == 0) {
+            ESP_LOGI(TAG, "CFG_CURRENT SSID=%s TARGET=%s:%u",
+                     s_cfg_ssid, s_cfg_target_ip, (unsigned)s_cfg_target_port);
+        }
+    }
+}
+
 esp_err_t wifi_udp_consumer_start(lockfree_ringbuf_t *ringbuf)
 {
     if (!ringbuf) {
@@ -253,10 +364,22 @@ esp_err_t wifi_udp_consumer_start(lockfree_ringbuf_t *ringbuf)
     }
     s_ringbuf = ringbuf;
 
+    load_config_from_nvs();
+
     esp_err_t err = init_wifi_sta_low_latency();
     if (err != ESP_OK) {
         return err;
     }
+
+    (void)xTaskCreatePinnedToCore(
+        uart_cfg_task,
+        "uart_cfg",
+        3072,
+        NULL,
+        2,
+        NULL,
+        1
+    );
 
     BaseType_t ok = xTaskCreatePinnedToCore(
         wifi_udp_core1_task,

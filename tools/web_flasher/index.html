@@ -118,7 +118,45 @@
 
       <section class="card span-2">
         <div class="card-header">
-          <h2>3. Console &amp; Serial Monitor</h2>
+          <h2>3. Wi-Fi &amp; Target PC Settings</h2>
+          <span class="chip-info">Saved to ESP32-S3 NVS via UART (115200 baud)</span>
+        </div>
+
+        <p class="hint">
+          Configure your 2.4 GHz Wi-Fi credentials and PC receiver IP without rebuilding firmware. After flashing, click <strong>Send Wi-Fi Settings</strong> (uses your <strong>UART</strong> port, <code>GPIO 43/44</code>) and the ESP32-S3 will save them to NVS and reboot automatically.
+        </p>
+
+        <div class="controls-row wifi-grid">
+          <div class="field">
+            <label for="wifiSsid">Wi-Fi SSID (2.4 GHz)</label>
+            <input type="text" id="wifiSsid" placeholder="Enter your Wi-Fi name" maxlength="32" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="wifiPass">Wi-Fi Password</label>
+            <div class="password-wrap">
+              <input type="password" id="wifiPass" placeholder="Enter Wi-Fi password" maxlength="64" autocomplete="off" />
+              <button type="button" id="togglePassBtn" class="btn small secondary">Show</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="targetIp">Target PC IPv4 Address</label>
+            <input type="text" id="targetIp" placeholder="e.g. 192.168.1.50" value="192.168.1.100" maxlength="15" />
+          </div>
+          <div class="field">
+            <label for="targetPort">UDP Port</label>
+            <input type="text" id="targetPort" value="5005" maxlength="5" />
+          </div>
+        </div>
+
+        <div class="button-row">
+          <button id="sendWifiBtn" class="btn primary">Send Wi-Fi Settings to ESP32-S3</button>
+          <button id="readWifiBtn" class="btn secondary">Read Current Settings</button>
+        </div>
+      </section>
+
+      <section class="card span-2">
+        <div class="card-header">
+          <h2>4. Console &amp; Serial Monitor</h2>
           <div class="header-actions">
             <button id="monitorStartBtn" class="btn small secondary">Start Monitor (115200)</button>
             <button id="monitorStopBtn" class="btn small secondary" disabled>Stop Monitor</button>
