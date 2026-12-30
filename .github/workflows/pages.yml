@@ -1,10 +1,11 @@
-name: Deploy Web Flasher to GitHub Pages
+name: Build Firmware & Deploy Web Flasher to GitHub Pages
 
 on:
   push:
     branches: ["main"]
     paths:
       - "tools/web_flasher/**"
+      - "firmware/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -18,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build-and-deploy:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -27,13 +28,30 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Build ESP32-S3 firmware (ESP-IDF)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.2.3
+          target: esp32s3
+          path: firmware
+          command: idf.py build
+
+      - name: Assemble GitHub Pages site
+        run: |
+          mkdir -p _site/firmware
+          cp -r tools/web_flasher/* _site/
+          cp firmware/build/bootloader/bootloader.bin _site/firmware/bootloader.bin
+          cp firmware/build/partition_table/partition-table.bin _site/firmware/partition-table.bin
+          cp firmware/build/esp32s3_wifi_audio_bridge.bin _site/firmware/esp32s3_wifi_audio_bridge.bin
+          ls -lh _site/firmware/
+
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
 
       - name: Upload web flasher artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: "tools/web_flasher"
+          path: "_site"
 
       - name: Deploy to GitHub Pages
         id: deployment
