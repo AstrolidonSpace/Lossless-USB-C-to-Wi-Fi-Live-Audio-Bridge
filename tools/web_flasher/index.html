@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESP32-S3 Audio Bridge — Web Flasher</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="header">
+      <div>
+        <div class="badge">Web Serial • ESP32-S3</div>
+        <h1>Hi-Res Audio Bridge Flasher</h1>
+        <p class="subtitle">Flash ESP32-S3 firmware and inspect UART telemetry directly in your browser — no CLI required.</p>
+      </div>
+      <div class="status-pill" id="connectionStatus">
+        <span class="dot"></span>
+        <span id="connectionStatusText">Disconnected</span>
+      </div>
+    </header>
+
+    <div class="banner warning" id="browserWarning" hidden>
+      <strong>Web Serial API not supported.</strong> Please open this page in Chrome, Edge, Opera, or Brave on <code>http://localhost</code> or <code>https://</code>.
+    </div>
+
+    <div class="banner info">
+      <strong>Dual-Port Reminder:</strong> Connect the ESP32-S3's <strong>UART</strong> port (<code>GPIO 43/44</code>) for flashing and serial logs. Keep the native <strong>USB</strong> port (<code>GPIO 19/20</code>) for audio streaming.
+    </div>
+
+    <main class="grid">
+      <section class="card">
+        <div class="card-header">
+          <h2>1. Device &amp; Flash Settings</h2>
+          <span class="chip-info" id="chipInfo">No device detected</span>
+        </div>
+
+        <div class="controls-row">
+          <div class="field">
+            <label for="baudRate">Baud Rate</label>
+            <select id="baudRate">
+              <option value="921600" selected>921600 (Fastest)</option>
+              <option value="460800">460800</option>
+              <option value="230400">230400</option>
+              <option value="115200">115200 (Safe)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="flashSize">Flash Size</label>
+            <select id="flashSize">
+              <option value="8MB" selected>8MB (Default)</option>
+              <option value="4MB">4MB</option>
+              <option value="16MB">16MB</option>
+              <option value="keep">Keep Current</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="flashMode">Flash Mode</label>
+            <select id="flashMode">
+              <option value="dio" selected>DIO (Default)</option>
+              <option value="qio">QIO</option>
+              <option value="dout">DOUT</option>
+              <option value="keep">Keep Current</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="flashFreq">Flash Freq</label>
+            <select id="flashFreq">
+              <option value="80m" selected>80 MHz</option>
+              <option value="40m">40 MHz</option>
+              <option value="keep">Keep Current</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="eraseBeforeFlash" />
+          <span>Erase entire flash before writing (recommended for first-time setup or after switching routers)</span>
+        </label>
+
+        <div class="button-row">
+          <button id="connectBtn" class="btn primary">Connect ESP32-S3</button>
+          <button id="disconnectBtn" class="btn secondary" disabled>Disconnect</button>
+          <button id="eraseBtn" class="btn danger" disabled>Erase Flash</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>2. Firmware Images</h2>
+          <div class="header-actions">
+            <button id="loadLocalBtn" class="btn small secondary">Load Built Firmware</button>
+            <button id="addSlotBtn" class="btn small secondary">+ Add Slot</button>
+          </div>
+        </div>
+
+        <p class="hint">
+          Default ESP-IDF layout for <code>esp32s3_wifi_audio_bridge</code>: bootloader at <code>0x0</code>, partition table at <code>0x8000</code>, app at <code>0x10000</code>. Drag &amp; drop or choose your <code>.bin</code> files below.
+        </p>
+
+        <div id="firmwareSlots" class="slots"></div>
+
+        <div class="progress-wrap">
+          <div class="progress-meta">
+            <span id="progressLabel">Ready</span>
+            <span id="progressPercent">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-bar" id="progressBar"></div>
+          </div>
+        </div>
+
+        <div class="button-row">
+          <button id="flashBtn" class="btn success" disabled>Flash Firmware</button>
+          <button id="resetBtn" class="btn secondary" disabled>Reset Board</button>
+        </div>
+      </section>
+
+      <section class="card span-2">
+        <div class="card-header">
+          <h2>3. Console &amp; Serial Monitor</h2>
+          <div class="header-actions">
+            <button id="monitorStartBtn" class="btn small secondary">Start Monitor (115200)</button>
+            <button id="monitorStopBtn" class="btn small secondary" disabled>Stop Monitor</button>
+            <button id="clearLogBtn" class="btn small secondary">Clear</button>
+          </div>
+        </div>
+        <pre id="consoleLog" class="console" aria-live="polite"></pre>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Powered by <code>esptool-js</code> &amp; Web Serial API</span>
+      <span>Serve locally via <code>python tools/web_flasher/serve.py</code></span>
+    </footer>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
